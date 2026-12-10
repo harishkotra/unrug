@@ -18,6 +18,11 @@ set -eu
 
 API_URL="http://localhost:8080/api/v1/"
 LOG=".yaci-devnet.log"
+STARTUP_TIMEOUT_SECONDS="${YACI_STARTUP_TIMEOUT_SECONDS:-600}"
+NODE_PORT="${YACI_NODE_PORT:-3001}"
+case "$STARTUP_TIMEOUT_SECONDS" in
+  ''|0|*[!0-9]*) echo "YACI_STARTUP_TIMEOUT_SECONDS must be a positive integer."; exit 1 ;;
+esac
 # Written by the npm `yaci-devkit` wrapper; a later `yaci-devkit` run kills the
 # PID it names.
 YACI_PIDFILE="$HOME/.yaci-cli/yaci-cli.pid"
@@ -114,15 +119,15 @@ echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # control does it elsewhere (macOS), but dash turns job control off when
 # there is no terminal, as in CI.
 if command -v setsid >/dev/null 2>&1; then
-  nohup setsid yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+  nohup setsid yaci-devkit up --enable-yaci-store --port "$NODE_PORT" >"$LOG" 2>&1 &
 else
   set -m 2>/dev/null
-  nohup yaci-devkit up --enable-yaci-store >"$LOG" 2>&1 &
+  nohup yaci-devkit up --enable-yaci-store --port "$NODE_PORT" >"$LOG" 2>&1 &
   set +m
 fi
 DEVNET_PID=$!
 
-echo "Waiting for the devnet node, indexer and faucet (up to 150s) ..."
+echo "Waiting for the devnet node, indexer and faucet (up to ${STARTUP_TIMEOUT_SECONDS}s) ..."
 node -e "
 const url = '${API_URL}blocks/latest';
 const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
@@ -130,7 +135,7 @@ const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
 const probeAddress = 'addr_test1vqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqd9tg5t';
-const deadline = Date.now() + 150000;
+const deadline = Date.now() + Number('${STARTUP_TIMEOUT_SECONDS}') * 1000;
 let firstHeight;
 let chainReady = false;
 let lastFaucet = 'no response';

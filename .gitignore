@@ -8,6 +8,7 @@ dist/
 /on-chain/plutus.json
 /devnet/.yaci-devnet.log
 /devnet/logs/
+/devnet/yaci-cli.history
 
 # Dependencies
 node_modules/
