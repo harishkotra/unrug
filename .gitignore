@@ -4,6 +4,10 @@ build/
 dist/
 # Generated code (e.g. blueprint bundled into the off-chain library)
 *.generated.ts
+/blueprint/plutus.json
+/on-chain/plutus.json
+/devnet/.yaci-devnet.log
+/devnet/logs/
 
 # Dependencies
 node_modules/
@@ -23,3 +27,6 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Local implementation brief
+/UNRUG_IMPLEMENTATION_PLAN.md
