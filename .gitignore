@@ -31,3 +31,6 @@ Thumbs.db
 
 # Local implementation brief
 /UNRUG_IMPLEMENTATION_PLAN.md
+/docs/implementation-status.md
+/spec/unrug.md
+/spec/vesting-spike.md

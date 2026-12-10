@@ -22,4 +22,4 @@
 
 - Started MeshJS builders against the Aiken ABI. Devnet lifecycle verification remains blocked.
 - Upstream: [Contracts Library Aiken `v0.2.0`](https://github.com/input-output-hk/contracts-library-aiken/tree/14845802e638f57c1a241a667fcc3fda1ba042fe), Apache-2.0, imported without source changes; [umbrella catalog and specifications](https://github.com/input-output-hk/contracts-library/tree/34747a100eb1be1c0477eec2ff09c2e76b9c614e).
-- Owner: submit the kickoff form by December 10 at 23:59 UTC. Final code submission closes December 13 at 18:00 UTC. Eligibility and kickoff submission are owner-confirmed gates.
+- Owner confirmed the kickoff form was submitted. Individual registration and eligibility are separate owner responsibilities. Final code submission closes December 13 at 18:00 UTC.
