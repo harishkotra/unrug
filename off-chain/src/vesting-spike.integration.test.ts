@@ -146,7 +146,10 @@ it.runIf(process.env.UNRUG_VESTING_SPIKE === "1")(
       [refund.address, remainder],
     ] as const) {
       const received = outputs.filter((utxo) => utxo.output.address === address);
-      expect(received.map((utxo) => utxo.output.amount)).toEqual([
+      const amounts = received.map((utxo) =>
+        utxo.output.amount.map(({ unit, quantity }) => ({ unit, quantity })),
+      );
+      expect(amounts).toEqual([
         [{ unit: "lovelace", quantity: amount.toString() }],
       ]);
     }

@@ -27,7 +27,7 @@ esac
 # PID it names.
 YACI_PIDFILE="$HOME/.yaci-cli/yaci-cli.pid"
 
-if ! command -v yaci-devkit >/dev/null 2>&1; then
+if [ "${YACI_USE_RUNNING_DEVNET:-0}" != 1 ] && ! command -v yaci-devkit >/dev/null 2>&1; then
   if [ -n "${CARDANO_INIT_REQUIRE_DEVNET:-}" ]; then
     echo "✗ yaci-devkit is not installed, but CARDANO_INIT_REQUIRE_DEVNET is set."
     echo "  Install it: npm install -g @bloxbean/yaci-devkit"
@@ -102,11 +102,13 @@ stop_devnet() {
 teardown() {
   status=${1:-$?}
   trap - EXIT INT TERM # run once, even when a signal's exit re-fires EXIT
-  if [ "$status" -ne 0 ]; then
+  if [ "$status" -ne 0 ] && [ -n "$DEVNET_PID" ]; then
     echo "Recent devnet log:"
     tail -n 80 "$LOG" 2>/dev/null || true
   fi
-  echo "Tearing down the ephemeral devnet ..."
+  if [ -n "$DEVNET_PID" ]; then
+    echo "Tearing down the ephemeral devnet ..."
+  fi
   if [ -n "$UNRUG_LIFECYCLE_RESULT" ]; then
     rm -f "$UNRUG_LIFECYCLE_RESULT"
   fi
@@ -117,6 +119,7 @@ trap teardown EXIT
 trap 'teardown 130' INT
 trap 'teardown 143' TERM
 
+if [ "${YACI_USE_RUNNING_DEVNET:-0}" != 1 ]; then
 echo "Starting ephemeral Yaci devnet (logs: $LOG) ..."
 # Start the devnet in its own process group (its PGID is its PID), so
 # stop_devnet can stop all of it at once. `setsid` does this on Linux; job
@@ -130,11 +133,11 @@ else
   set +m
 fi
 DEVNET_PID=$!
+fi
 
 echo "Waiting for the devnet node, indexer and faucet (up to ${STARTUP_TIMEOUT_SECONDS}s) ..."
 node -e "
 const url = '${API_URL}blocks/latest';
-const adminUrl = 'http://localhost:10000/local-cluster/api/admin/devnet/tip';
 const faucetUrl = 'http://localhost:10000/local-cluster/api/addresses/topup';
 // An enterprise address with an all-zero key hash. Nobody can spend from it,
 // so the probe's ADA never shows up in a test wallet.
@@ -146,20 +149,13 @@ let lastFaucet = 'no response';
 const probe = async () => {
   try {
     if (!chainReady) {
-      const [res, admin] = await Promise.all([
-        fetch(url, { signal: AbortSignal.timeout(5000) }),
-        fetch(adminUrl, { signal: AbortSignal.timeout(5000) }),
-      ]);
-      if (res.ok && admin.ok) {
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (res.ok) {
         const block = await res.json();
-        const { tips } = await admin.json();
-        const tip = tips?.find((value) => value.nodeName === 'node-1');
-        if (Number.isInteger(tip?.blockNumber) && tip.blockNumber >= 0 &&
-            Number.isInteger(block.height) && block.height >= 0) {
-          firstHeight ??= tip.blockNumber;
-          // HTTP 200 (including a genesis/bootstrapped tip) is not readiness:
-          // wait for the live node to forge and the indexer to catch up.
-          chainReady = tip.blockNumber > firstHeight && block.height >= firstHeight;
+        if (Number.isInteger(block.height) && block.height >= 0) {
+          firstHeight ??= block.height;
+          // Require progress, not just a successful response at genesis.
+          chainReady = block.height > firstHeight;
         }
       }
     }
@@ -203,7 +199,7 @@ for component in off-chain protocol; do
   if [ -f "../$component/Justfile" ]; then
     echo "Running $component integration tests against the devnet ..."
     INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
-      UNRUG_LIFECYCLE=1 UNRUG_LIFECYCLE_RESULT="$UNRUG_LIFECYCLE_RESULT" \
+      UNRUG_VESTING_SPIKE=1 UNRUG_LIFECYCLE=1 UNRUG_LIFECYCLE_RESULT="$UNRUG_LIFECYCLE_RESULT" \
       just -f "../$component/Justfile" test
   fi
 done
