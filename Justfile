@@ -28,6 +28,11 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- Frontend (Preprod; no local devnet) ---
+frontend: build-on-chain build-off-chain
+    npm --prefix frontend ci
+    cd frontend && npm run dev
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'

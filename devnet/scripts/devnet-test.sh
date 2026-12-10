@@ -40,6 +40,7 @@ if ! command -v yaci-devkit >/dev/null 2>&1; then
 fi
 
 DEVNET_PID=""
+UNRUG_LIFECYCLE_RESULT=""
 
 # Is any of these PIDs (or `-PGID` process groups) still alive?
 any_alive() {
@@ -106,6 +107,9 @@ teardown() {
     tail -n 80 "$LOG" 2>/dev/null || true
   fi
   echo "Tearing down the ephemeral devnet ..."
+  if [ -n "$UNRUG_LIFECYCLE_RESULT" ]; then
+    rm -f "$UNRUG_LIFECYCLE_RESULT"
+  fi
   stop_devnet
   exit "$status"
 }
@@ -192,10 +196,19 @@ INDEXER_URL="$API_URL" node integration.test.mjs
 
 # Run any off-chain or fullstack component's suite against this devnet too. Its
 # integration tests pick up INDEXER_URL and self-skip when no devnet is set.
+if [ -n "${CARDANO_INIT_REQUIRE_DEVNET:-}" ]; then
+  UNRUG_LIFECYCLE_RESULT="$(mktemp)"
+fi
 for component in off-chain protocol; do
   if [ -f "../$component/Justfile" ]; then
     echo "Running $component integration tests against the devnet ..."
     INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" \
+      UNRUG_LIFECYCLE=1 UNRUG_LIFECYCLE_RESULT="$UNRUG_LIFECYCLE_RESULT" \
       just -f "../$component/Justfile" test
   fi
 done
+if [ -n "$UNRUG_LIFECYCLE_RESULT" ] &&
+   ! grep -Eq '^[0-9a-f]{64}$' "$UNRUG_LIFECYCLE_RESULT"; then
+  echo "✗ Strict devnet run did not confirm Unrug settlement."
+  exit 1
+fi
