@@ -18,28 +18,29 @@ const campaignHref = (id: string) => `#campaign/${id}`;
 const getPage = () => location.hash.slice(1);
 const stateName = (campaign: Campaign, now: bigint) => {
   const { terms, status } = campaign.datum;
-  if (status.kind === "accelerated") return "Accelerated";
-  if (status.kind === "pendingExit") return now < status.deadline ? "Exit window" : "Awaiting activation";
-  return now < terms.fundingClose ? "Funding open" : now >= terms.vestingEnd ? "Matured" : "Original vesting";
+  if (status.kind === "accelerated") return "Early release active";
+  if (status.kind === "pendingExit") return now < status.deadline ? "Exit window open" : "Ready to activate";
+  return now < terms.fundingClose ? "Funding open" : now >= terms.vestingEnd ? "Ready for final payout" : "Funding closed";
 };
 
 function CampaignList({ snapshot, now }: { snapshot: Snapshot | null; now: bigint }) {
-  if (!snapshot) return <div className="panel empty"><h2>Campaigns unavailable</h2><p>Connect to the Preprod indexer to discover authenticated campaigns.</p></div>;
+  if (!snapshot) return <div className="panel empty"><h2>Campaigns unavailable</h2><p>Use Refresh chain data to try again.</p></div>;
   if (!snapshot.campaigns.length) return <div className="panel empty">
-    <h2>No campaigns found</h2><p>There are no indexed campaign configurations for this validator on Preprod.</p>
+    <h2>No campaigns found</h2><p>Start a campaign to accept funding on the test network.</p>
     <a className="button primary" href="#create">Create a campaign</a>
   </div>;
   return <section className="panel directory">
-    <div className="section-head"><div><p className="eyebrow">Directory</p><h2>Indexed campaigns</h2></div>
+    <div className="section-head"><h2>Browse campaigns</h2>
       <span className="count">{snapshot.campaigns.length} found</span></div>
     <ul role="list">
       {snapshot.campaigns.map((campaign) => {
-        const active = snapshot.positions.filter(({ datum }) => datum.campaignId === campaign.datum.id);
+        const { id, terms, status } = campaign.datum;
+        const active = snapshot.positions.filter(({ datum }) => datum.campaignId === id);
         return <li key={campaign.datum.id}>
-          <div><a href={campaignHref(campaign.datum.id)} aria-label={`Open campaign ${campaign.datum.id}`}>{short(campaign.datum.id)}</a>
-            <small>Founder <code>{short(campaign.datum.terms.founder)}</code></small></div>
+          <div><a href={campaignHref(id)}>Campaign {short(id)}</a>
+            <small>{status.kind === "pendingExit" ? `Exit deadline: ${date(status.deadline)}` : `Funding ${now >= terms.fundingClose ? "closed" : "closes"}: ${date(terms.fundingClose)}`}</small></div>
           <div className="directory-amount"><strong>{ada(sum(active.map(({ datum }) => datum.principal - datum.claimed)))}</strong>
-            <small>Locked principal</small></div>
+            <small>Funding still locked</small></div>
           <span className={`badge ${campaign.datum.status.kind === "pendingExit" ? "amber" : ""}`}>{stateName(campaign, now)}</span>
         </li>;
       })}
@@ -47,35 +48,46 @@ function CampaignList({ snapshot, now }: { snapshot: Snapshot | null; now: bigin
   </section>;
 }
 
+function localDateTime(timestamp: number) {
+  const date = new Date(timestamp);
+  return new Date(timestamp - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 function CreateCampaign({ wallet, prepare }: { wallet: Wallet | null; prepare: (task: Promise<Draft>) => Promise<void> }) {
+  const [fundingClose] = useState(() => Math.ceil((Date.now() + 15 * 60_000) / 60_000) * 60_000);
   return <section className="panel form-panel">
-    {!wallet && <p className="notice">Connect the founder’s Preprod wallet to prepare a campaign.</p>}
-    <ActionForm title="Set immutable terms" action="Review campaign transaction" disabled={!wallet}
+    {!wallet && <p className="notice">Connect the founder’s testnet wallet to create a campaign.</p>}
+    <h2>Campaign setup</h2>
+    <ActionForm key={wallet?.address} title="Set the funding schedule" action="Review campaign" disabled={!wallet}
       prepare={(data) => prepare(create(wallet!, data))}>
-      <Field name="founder" label="Founder payout address" defaultValue={wallet?.address} required
-        help="Use a payment address controlled by the signing wallet. The contract stores only its payment key hash; payouts use the corresponding enterprise address." />
-      <fieldset><legend>Original schedule · local time</legend>
-        <Field name="close" label="Funding closes" type="datetime-local" required />
-        <Field name="start" label="Vesting starts" type="datetime-local" required />
-        <Field name="end" label="Vesting ends" type="datetime-local" required />
+      <p className="muted">Funds become available to the founder gradually between the first and final release dates. These terms are fixed once the campaign is created.</p>
+      <fieldset className="schedule-fields"><legend>Schedule (your local time)</legend>
+        <Field name="close" label="Funding closes" type="datetime-local" defaultValue={localDateTime(fundingClose)} required />
+        <Field name="start" label="Release starts" type="datetime-local" defaultValue={localDateTime(fundingClose)} required />
+        <Field name="end" label="Full release" type="datetime-local" defaultValue={localDateTime(fundingClose + 60 * 60_000)} required />
       </fieldset>
-      <fieldset><legend>Acceleration approval</legend>
-        <Field name="voters" label="Eligible voter payment keys" multiline required
-          help="Enter up to 16 distinct key hashes or testnet payment addresses, separated by spaces, commas or line breaks." />
-        <Field name="quorum" label="Required signers" type="number" min={1} max={16} defaultValue="1" required />
-        <Field name="duration" label="Protected exit window (seconds)" type="number" min={10} defaultValue="3600" required
-          help="Fixed once created. The 10-second protocol minimum is too short for most users to respond." />
-      </fieldset>
-      <Field name="config" label="Config output ADA" defaultValue="5" inputMode="decimal" required
-        help="Remains in the campaign config; it is separate from principal and cannot be withdrawn through this protocol." />
+      <p className="muted">Defaults: your wallet receives payouts and approves early release, investors have 10 minutes to exit before early release can be activated, and 5 test ADA stays locked for campaign setup.</p>
+      <details className="disclosure">
+        <summary>Customize payouts, approvals and exit timing</summary>
+        <Field name="founder" label="Founder’s payout address" defaultValue={wallet?.address} required
+          help="Use an address controlled by the connected wallet." />
+        <fieldset><legend>Early release approval</legend>
+          <Field name="voters" label="Approver wallet addresses" defaultValue={wallet?.address} multiline required
+            help="Enter up to 16 distinct testnet addresses or payment key hashes, separated by spaces, commas or line breaks." />
+          <Field name="quorum" label="Approvals required" type="number" min={1} max={16} defaultValue="1" required />
+          <Field name="duration" label="Investor exit window (seconds)" type="number" min={10} defaultValue="600" required />
+        </fieldset>
+        <Field name="config" label="Campaign setup amount (ADA)" defaultValue="5" inputMode="decimal" required
+          help="This amount stays locked for the campaign and cannot be withdrawn through Unrug." />
+      </details>
     </ActionForm>
   </section>;
 }
 
 type Prepare = (task: Promise<Draft>) => Promise<void>;
 
-function PositionCard({ campaign, position, now, wallet, prepare }: {
-  campaign: Campaign; position: Position; now: bigint; wallet: Wallet | null; prepare: Prepare;
+function PositionCard({ campaign, position, number, now, wallet, prepare }: {
+  campaign: Campaign; position: Position; number: number; now: bigint; wallet: Wallet | null; prepare: Prepare;
 }) {
   const { terms, status } = campaign.datum;
   const { datum } = position;
@@ -85,25 +97,33 @@ function PositionCard({ campaign, position, now, wallet, prepare }: {
   const exit = status.kind === "pendingExit" && now >= status.snapshot && now + 4_000n < status.deadline;
   const settle = status.kind === "accelerated" || (status.kind === "original" && now >= terms.vestingEnd);
   const claim = !settle && (status.kind === "original" || (status.kind === "pendingExit" && now >= status.snapshot)) && values.unpaid > 0n;
+  const hasAction = wallet && ((owns && exit) || (founder && claim) || settle);
   return <article className="position">
-    <div className="section-head"><div><strong><code>{short(datum.id)}</code></strong>{owns && <span className="badge green">Your position</span>}</div>
-      <TxLink hash={position.utxo.input.txHash} /></div>
+    <div className="section-head"><h3>Deposit {number}</h3>{owns && <span className="badge green">Your deposit</span>}</div>
     <Metrics items={[
-      ["Principal", ada(datum.principal)], ["Claimed", ada(datum.claimed)],
-      ["Vested, unpaid", ada(values.unpaid)], ["Unvested principal", <span className="protected">{ada(values.unvested)}</span>],
-      ["Locked principal", ada(values.locked)], ["Investor reserve", ada(datum.reserve)],
+      ["Deposited", ada(datum.principal)], ["Still locked", ada(values.locked)],
+      ["Due to founder at this point", ada(values.unpaid)],
     ]} />
-    {status.kind === "pendingExit" && <p className="muted">Frozen exit entitlement: <strong className="protected">{ada(values.unvested + datum.reserve)}</strong> to investor (unvested + reserve); <strong>{ada(values.unpaid)}</strong> to founder before min-ADA top-ups.</p>}
-    {wallet && <div className="position-actions">
-      {founder && claim && <ActionForm title="Founder claim" action="Review claim" prepare={(data) => prepare(positionAction(wallet, campaign, position, "claim", data))}>
+    {status.kind === "pendingExit" && now < status.deadline && <p className="notice amber">Exit by <strong>{date(status.deadline)}</strong>. The investor receives <strong>{ada(values.unvested + datum.reserve)}</strong>, including their reserve. The founder receives <strong>{ada(values.unpaid)}</strong> before any minimum-output adjustments.</p>}
+    {hasAction && <div className="position-actions">
+      {owns && exit && <ActionForm title="Get your funds back" action="Review exit" context={`deposit ${number}`} prepare={(data) => prepare(positionAction(wallet, campaign, position, "exit", data))} />}
+      {founder && claim && <ActionForm title="Claim available funds" action="Review claim" context={`deposit ${number}`} secondary={owns && exit} prepare={(data) => prepare(positionAction(wallet, campaign, position, "claim", data))}>
         <Field name="claim" label="Claim amount (ADA)" inputMode="decimal" required
-          help="A claim must leave some principal locked. Review uses the exact validity bound; a small payout may require a separate min-ADA top-up." />
+          help="A partial claim must leave some funding locked. Review shows the exact payout." />
       </ActionForm>}
-      {owns && exit && <ActionForm title="Protected exit" action="Review exit" prepare={(data) => prepare(positionAction(wallet, campaign, position, "exit", data))} />}
-      {settle && <ActionForm title="Terminal settlement" action="Review settlement" prepare={(data) => prepare(positionAction(wallet, campaign, position, "settle", data))}>
-        <p className="muted">Release the remaining principal to the founder and return the reserve to the investor. Any funded wallet can pay the fee.</p>
+      {settle && <ActionForm title="Release the final payout" action="Review final payout" context={`deposit ${number}`} prepare={(data) => prepare(positionAction(wallet, campaign, position, "settle", data))}>
+        <p className="muted">Send the remaining funding to the founder and return the reserve to the investor. Any connected wallet can pay the fee.</p>
       </ActionForm>}
     </div>}
+    <details className="disclosure"><summary>Deposit {number} details</summary>
+      <dl className="terms">
+        <div><dt>Already paid to founder</dt><dd>{ada(datum.claimed)}</dd></div>
+        <div><dt>Funding not yet released</dt><dd>{ada(values.unvested)}</dd></div>
+        <div><dt>Investor reserve</dt><dd>{ada(datum.reserve)}</dd></div>
+        <div><dt>Deposit ID</dt><dd><code>{datum.id}</code></dd></div>
+        <div><dt>Latest transaction</dt><dd><TxLink hash={position.utxo.input.txHash} /></dd></div>
+      </dl>
+    </details>
   </article>;
 }
 
@@ -111,45 +131,59 @@ function Governance({ campaign, now, wallet, prepare }: { campaign: Campaign; no
   const { status, terms } = campaign.datum;
   const canApprove = status.kind === "original" && now >= terms.fundingClose && now < terms.vestingEnd;
   const voter = terms.voters.some((key) => wallet?.keys.has(key));
-  const remaining = status.kind === "original" ? 0 : Math.max(0, Math.ceil(Number(status.deadline - now) / 1000));
-  const countdown = `${Math.floor(remaining / 3600)}h ${Math.floor(remaining % 3600 / 60)}m ${remaining % 60}s`;
-  return <section className="panel" id="governance">
-    <p className="eyebrow">Fixed quorum · payment keys</p>
-    <h2>Governance &amp; exit</h2>
-    <Metrics items={[
-      ["Original terms", `Linear vesting until ${date(terms.vestingEnd)}`],
-      ["Acceleration terms", "Release remaining principal after investor exit window and activation"],
-      ["Required signatures", `${terms.quorum} of ${terms.voters.length}`],
-      ["Immutable exit window", `${terms.exitDuration / 1000n} seconds`],
-    ]} />
-    <details><summary>Eligible voter payment keys</summary>
-      <ul>{terms.voters.map((key) => <li key={key}><code>{key}</code></li>)}</ul>
-    </details>
-    {status.kind === "original" ? <p className="muted">Approval is available after funding closes and before original maturity. It requires fixed payment-key signatures over one transaction.</p>
-      : <div className="notice amber">
-        <strong>{status.kind === "accelerated" ? "Acceleration activated" : remaining ? `Exit window remaining · ${countdown}` : "Exit window expired · activation available"}</strong>
-        <p>Approved snapshot: {date(status.snapshot)}. Exit deadline: {date(status.deadline)}.</p>
-        <p>The countdown is an estimate from the indexed Preprod tip and this device’s clock. The validator determines validity. After expiry, the position can no longer exit; after activation, remaining principal can be settled to the founder.</p>
-      </div>}
-    {wallet && canApprove && <div className="position-actions">
-      <ActionForm title="Coordinate approval" action="Build approval for quorum" prepare={(data) => prepare(approve(wallet, campaign, data))}>
-        <p>Coordinate with voters before building. A draft is valid for under two minutes. Share its unsigned CBOR; collect each witness against the exact same transaction.</p>
-        <fieldset><legend>Select {terms.quorum.toString()} eligible signers</legend>
-          {terms.voters.map((key) => <label className="check" key={key}>
-            <input name="voter" type="checkbox" value={key} /><code>{key}</code>{wallet.keys.has(key) ? " (your wallet)" : ""}
-          </label>)}
-        </fieldset>
-      </ActionForm>
-      {voter && <ActionForm title="Sign a coordinator’s draft" action="Review imported approval"
+  const activateEarly = status.kind === "pendingExit" && now >= status.deadline;
+  const allRequired = terms.quorum === BigInt(terms.voters.length);
+  const founder = Boolean(wallet?.keys.has(terms.founder));
+  const approvalForm = wallet && canApprove && <ActionForm key={wallet.address} title="Start an early release approval" action="Review approval"
+    prepare={(data) => prepare(approve(wallet, campaign, data))}>
+    {!allRequired && terms.quorum === 1n && <label className="field">Choose one approver
+      <select name="voter" defaultValue={terms.voters.find((key) => wallet.keys.has(key)) ?? ""} required>
+        <option value="" disabled>Select an approver</option>
+        {terms.voters.map((key, index) => <option key={key} value={key}>
+          Approver {index + 1}{wallet.keys.has(key) ? " (your wallet)" : ""}
+        </option>)}
+      </select>
+    </label>}
+    {!allRequired && terms.quorum > 1n && <fieldset><legend>Choose {terms.quorum.toString()} approvers</legend>
+      {terms.voters.map((key, index) => <label className="check" key={key}>
+        <input name="voter" type="checkbox" value={key} />
+        Approver {index + 1}{wallet.keys.has(key) ? " (your wallet)" : ""}
+      </label>)}
+    </fieldset>}
+    {allRequired && terms.voters.map((key) => <input key={key} name="voter" type="hidden" value={key} />)}
+    {(!allRequired || !voter || terms.quorum > 1n) && <p className="muted">Have your approvers ready. They’ll need to sign the same draft in under two minutes.</p>}
+  </ActionForm>;
+  return <section className={`panel${canApprove || activateEarly ? " next-action" : ""}`} id="governance">
+    <h2>Early release</h2>
+    {status.kind === "original" ? <p className="muted">{canApprove
+      ? `Early release requires ${terms.quorum} of ${terms.voters.length} listed approvers. Approval starts an exit window so investors can withdraw funds that haven’t been released.`
+      : now < terms.fundingClose ? "Early release can be approved after funding closes." : "The original release schedule has ended."}</p>
+      : <p className={status.kind === "pendingExit" ? "notice amber" : "muted"}>
+        {status.kind === "accelerated" ? "Early release is active. The final payout is available on each open deposit."
+          : activateEarly ? "The investor exit window has ended. Activate early release to make final payouts available."
+          : <>Investors can review an exit on their deposits before <strong>{date(status.deadline)}</strong>. After that, anyone can activate early release.</>}
+      </p>}
+    {!wallet && (canApprove || activateEarly) && <p className="muted">Connect a wallet to continue.</p>}
+    {approvalForm && (founder
+      ? <div className="action-box">{approvalForm}</div>
+      : <details className="disclosure"><summary>Start an approval as coordinator</summary>{approvalForm}</details>)}
+    {wallet && voter && canApprove && <details className="disclosure">
+      <summary>Review an approval someone sent you</summary>
+      <ActionForm title="Approve early release" action="Review shared approval"
         prepare={(data) => prepare(importApproval(wallet, campaign, data))}>
-        <Field name="unsigned" label="Unsigned approval transaction CBOR" multiline required
-          help="Paste the coordinator’s unsigned CBOR. Review it and return the wallet witness to the coordinator." />
-      </ActionForm>}
-    </div>}
-    {wallet && status.kind === "pendingExit" && now >= status.deadline && <ActionForm title="Activation"
+        <Field name="unsigned" label="Shared approval draft" multiline required
+          help="Paste the draft from the coordinator. After reviewing and signing, send your signature back to them." />
+      </ActionForm>
+    </details>}
+    {wallet && activateEarly && <ActionForm title="Activate early release"
       action="Review activation" prepare={() => prepare(activate(wallet, campaign))}>
-      <p>Anyone can pay for activation after the exit deadline. Activation does not pay the founder; settlement is separate.</p>
+      <p>Activating opens final payouts. It does not send funds to the founder.</p>
     </ActionForm>}
+    <details className="disclosure"><summary>Approval rules and approver keys</summary>
+      <p>{terms.quorum.toString()} of {terms.voters.length} approvals required. The exit window lasts {terms.exitDuration / 1000n} seconds.</p>
+      {status.kind !== "original" && <p>Approval effective: {date(status.snapshot)}. Exit deadline: {date(status.deadline)}.</p>}
+      <ol>{terms.voters.map((key) => <li key={key}><code>{key}</code>{wallet?.keys.has(key) && " (your wallet)"}</li>)}</ol>
+    </details>
   </section>;
 }
 
@@ -173,50 +207,73 @@ function CampaignDetail({ campaign, snapshot, now, wallet, prepare }: {
   const principal = new Map(history?.principal);
   positions.forEach(({ datum }) => principal.set(datum.id, datum.principal));
   const values = positions.map(({ datum: position }) => entitlement(datum, position, now));
-  const currentPositions = mine && wallet ? positions.filter(({ datum: position }) => wallet.keys.has(position.investor)) : positions;
   const funding = status.kind === "original" && now + 4_000n < terms.fundingClose;
+  const founder = wallet?.keys.has(terms.founder);
+  const exitOpen = status.kind === "pendingExit" && now < status.deadline;
+  const showEarlyReleaseFirst = status.kind === "pendingExit" ? !exitOpen
+    : status.kind === "original" && now >= terms.fundingClose && now < terms.vestingEnd &&
+      (founder || terms.voters.some((key) => wallet?.keys.has(key)));
+  const visiblePositions = positions.map((position, index) => ({
+    position, number: index + 1, owns: Boolean(wallet?.keys.has(position.datum.investor)),
+  })).filter(({ owns }) => !mine || !wallet || owns).sort((a, b) => Number(b.owns) - Number(a.owns));
+  const hasOwnDeposit = visiblePositions.some(({ owns }) => owns);
+  const earlyRelease = <Governance key="early-release" {...{ campaign, now, wallet, prepare }} />;
+  const deposits = <section className={`panel${exitOpen ? " next-action" : ""}`} id="positions" key="positions">
+    <div className="section-head"><h2>Deposits</h2>
+      {wallet && positions.length > 0 && <label className="check"><input type="checkbox" checked={mine} onChange={(event) => setMine(event.target.checked)} /> Only my deposits</label>}
+    </div>
+    {status.kind === "pendingExit" && exitOpen && <p className="notice amber">
+      {!hasOwnDeposit ? "Connect the wallet you used to fund a deposit to review an exit."
+        : now < status.snapshot ? "Your exit will be available once the approval takes effect."
+        : now + 4_000n >= status.deadline ? "There is no longer enough time to prepare a new exit."
+        : "Review your exit on one of your deposits below."} The exit deadline is <strong>{date(status.deadline)}</strong>.
+    </p>}
+    {visiblePositions.map(({ position, number }) => <PositionCard key={position.datum.id} {...{ campaign, position, number, now, wallet, prepare }} />)}
+    {!visiblePositions.length && <p className="muted">{mine && wallet ? "This wallet has no open deposits in this campaign." : "No open deposits found."}</p>}
+  </section>;
   return <>
+    {funding && <section className="panel next-action">
+      <h2>Fund this campaign</h2>
+      <p>Funding closes <strong>{date(terms.fundingClose)}</strong>. The founder can claim funds gradually from {date(terms.vestingStart)} to {date(terms.vestingEnd)}.</p>
+      {wallet ? <ActionForm title="Enter an amount" action="Review funding" prepare={(data) => prepare(deposit(wallet, campaign, data))}>
+        <Field name="principal" label="Funding amount (ADA)" inputMode="decimal" required />
+        <p className="muted">The default 3 ADA reserve is returned when you exit or the deposit is paid out. Fees are separate.</p>
+        <details className="disclosure"><summary>Change the refundable reserve</summary>
+          <Field name="reserve" label="Refundable reserve (ADA)" inputMode="decimal" defaultValue="3" required />
+        </details>
+      </ActionForm> : <p className="notice">Connect a testnet wallet to fund this campaign.</p>}
+    </section>}
+    {showEarlyReleaseFirst ? [earlyRelease, deposits] : [deposits, earlyRelease]}
     <section className="panel">
-      <div className="section-head"><div><p className="eyebrow">Campaign ledger</p><h2>Capital overview</h2></div>
+      <div className="section-head"><h2>Campaign overview</h2>
         <span className={`badge ${status.kind === "pendingExit" ? "amber" : ""}`}>{stateName(campaign, now)}</span></div>
       <Metrics items={[
-        ["Observed funding", ada(sum([...principal.values()]))], ["Locked principal", ada(sum(values.map((item) => item.locked)))],
-        ["Vested, unpaid (open)", ada(sum(values.map((item) => item.unpaid)))], ["Claimed on open positions", ada(sum(positions.map(({ datum: p }) => p.claimed)))],
+        ["Funding recorded", ada(sum([...principal.values()]))], ["Funding still locked", ada(sum(values.map((item) => item.locked)))],
       ]} />
-      <p className="muted">Indexer estimates from current authenticated positions and available recent history. Observed funding can omit older closed positions; it is not an on-chain cap. Reserves are separate.</p>
       <dl className="terms">
-        <div><dt>Campaign identity</dt><dd><code>{datum.id}</code></dd></div>
-        <div><dt>Founder payment key</dt><dd><code>{terms.founder}</code></dd></div>
-        <div><dt>Founder payout address</dt><dd><code>{payout(terms.founder)}</code></dd></div>
         <div><dt>Funding closes</dt><dd>{date(terms.fundingClose)}</dd></div>
-        <div><dt>Vesting starts</dt><dd>{date(terms.vestingStart)}</dd></div>
-        <div><dt>Original maturity</dt><dd>{date(terms.vestingEnd)}</dd></div>
-        <div><dt>Current config transaction</dt><dd><TxLink hash={utxo.input.txHash} /></dd></div>
+        <div><dt>Release starts</dt><dd>{date(terms.vestingStart)}</dd></div>
+        <div><dt>Originally scheduled full release</dt><dd>{date(terms.vestingEnd)}</dd></div>
       </dl>
+      <details className="disclosure"><summary>Campaign and balance details</summary>
+        <p className="muted">Funding recorded uses open deposits and recent history. It can miss older closed deposits and excludes reserves.</p>
+        <dl className="terms">
+          <div><dt>Due to founder on open deposits</dt><dd>{ada(sum(values.map((item) => item.unpaid)))}</dd></div>
+          <div><dt>Claimed on open deposits</dt><dd>{ada(sum(positions.map(({ datum: p }) => p.claimed)))}</dd></div>
+          <div><dt>Campaign ID</dt><dd><code>{datum.id}</code></dd></div>
+          <div><dt>Founder payment key</dt><dd><code>{terms.founder}</code></dd></div>
+          <div><dt>Founder payout address</dt><dd><code>{payout(terms.founder)}</code></dd></div>
+          <div><dt>Latest campaign transaction</dt><dd><TxLink hash={utxo.input.txHash} /></dd></div>
+        </dl>
+      </details>
     </section>
-    <section className="panel" id="positions">
-      <div className="section-head"><div><p className="eyebrow">Independent positions</p><h2>Positions &amp; claims</h2></div>
-        {wallet && <label className="check"><input type="checkbox" checked={mine} onChange={(event) => setMine(event.target.checked)} /> Only my positions</label>}</div>
-      {funding && wallet && <div className="inset">
-        <ActionForm title="Fund a position" action="Review deposit" prepare={(data) => prepare(deposit(wallet, campaign, data))}>
-          <Field name="principal" label="Principal (ADA)" inputMode="decimal" required />
-          <Field name="reserve" label="Investor reserve (ADA)" inputMode="decimal" defaultValue="3" required
-            help="Returned on exit or settlement. Keep additional test ADA for fees and separate ADA-only collateral for script transactions." />
-        </ActionForm>
-      </div>}
-      {funding && !wallet && <p className="notice">Connect a Preprod wallet to fund a position before the funding deadline.</p>}
-      {!funding && <p className="muted">This campaign is no longer accepting deposits within the current transaction window.</p>}
-      {currentPositions.map((position) => <PositionCard key={position.datum.id} {...{ campaign, position, now, wallet, prepare }} />)}
-      {!currentPositions.length && <p className="muted">No matching open positions are indexed.</p>}
-    </section>
-    <Governance {...{ campaign, now, wallet, prepare }} />
     <section className="panel">
-      <p className="eyebrow">Indexer history</p><h2>Founder payouts</h2>
-      <p className="muted">Protocol entitlement paid per observed transaction, excluding wallet change and min-ADA top-ups. History covers up to 30 recent transactions at the shared script address.</p>
-      {historyIssue && <p className="error notice" role="status">{historyIssue}</p>}
-      {!history && !historyIssue && <p>Reading indexed payout history…</p>}
+      <h2>Founder payouts</h2>
+      <p className="muted">Recent amounts released to the founder. Wallet change and minimum-output adjustments are separate.</p>
+      {historyIssue && <details className="disclosure"><summary>Payout history unavailable — error details</summary><p>{historyIssue}</p></details>}
+      {!history && !historyIssue && <p>Loading payout history…</p>}
       {history?.payouts.length ? <ul className="history" role="list">{history.payouts.map((item) =>
-        <li key={item.hash}><div><strong>{item.kind}</strong><small>{date(item.time * 1000)}</small></div><strong>{ada(item.amount)}</strong><TxLink hash={item.hash} /></li>
+        <li key={item.hash}><div><strong>{item.kind === "Vested claim" ? "Founder claim" : item.kind === "Settlement" ? "Final payout" : item.kind}</strong><small>{date(item.time * 1000)}</small></div><strong>{ada(item.amount)}</strong><TxLink hash={item.hash} label="View payout" /></li>
       )}</ul> : history && <p>No founder payouts were found in this range.</p>}
     </section>
   </>;
@@ -228,6 +285,15 @@ function readTracking(): Tracking | null {
     return recent && hashPattern.test(recent.hash) && hashPattern.test(recent.campaignId) && Number.isSafeInteger(recent.until)
       && ["submitted", "pending", "confirmed", "failed"].includes(recent.status) ? recent : null;
   } catch { return null; }
+}
+
+const walletPreferenceKey = "unrug-preprod-wallet";
+
+function rememberWallet(id?: string) {
+  try {
+    if (id) localStorage.setItem(walletPreferenceKey, id);
+    else localStorage.removeItem(walletPreferenceKey);
+  } catch { /* The wallet can still be used for this session. */ }
 }
 
 function App() {
@@ -246,6 +312,30 @@ function App() {
   const operation = useRef(false);
   const refreshing = useRef(false);
   const checking = useRef(false);
+  const attemptedReconnect = useRef(false);
+  const connectWallet = useCallback(async (id: string, name: string) => {
+    setConnecting(true);
+    setWalletStatus("");
+    try {
+      setWallet(await connect(id, name));
+      rememberWallet(id);
+    } catch (error) {
+      setWallet(null);
+      setWalletStatus(message(error));
+    } finally {
+      setConnecting(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (attemptedReconnect.current) return;
+    let saved: string | null;
+    try { saved = localStorage.getItem(walletPreferenceKey); }
+    catch { return; }
+    const installed = wallets.find((entry) => entry.id === saved);
+    if (!installed) return;
+    attemptedReconnect.current = true;
+    void connectWallet(installed.id, installed.name);
+  }, [wallets, connectWallet]);
   const pending = tracking?.status === "submitted" || tracking?.status === "pending";
   const refresh = useCallback(async () => {
     if (refreshing.current) return;
@@ -316,11 +406,8 @@ function App() {
     const id = String(new FormData(event.currentTarget).get("wallet") ?? "");
     const selected = wallets.find((entry) => entry.id === id);
     if (!selected || connecting) return;
-    setConnecting(true);
-    setWalletStatus("");
-    try { setWallet(await connect(id, selected.name)); }
-    catch (error) { setWallet(null); setWalletStatus(message(error)); }
-    finally { setConnecting(false); }
+    attemptedReconnect.current = true;
+    await connectWallet(id, selected.name);
   }
 
   async function prepare(task: Promise<Draft>) {
@@ -351,8 +438,12 @@ function App() {
     const item: Tracking = { hash: tx.txHash, campaignId, until: tx.validity.invalidHereafter, status: "submitted" };
     try { await tx.submit(); }
     catch (error) {
-      if ((error as { code?: unknown })?.code === "REJECTED") throw error;
-      item.note = `Submission delivery could not be verified: ${message(error)}. Checking the transaction ID.`;
+      const failure = error as { cause?: { info?: unknown; message?: unknown } };
+      const walletDetail = failure?.cause?.info ?? failure?.cause?.message;
+      const reason = typeof walletDetail === "string" && walletDetail.trim()
+        ? walletDetail.slice(0, 500)
+        : message(error);
+      item.note = `Submission could not be verified: ${reason}. Checking this transaction ID before another attempt.`;
     }
     setTracking(item);
     setDraft(null);
@@ -361,7 +452,7 @@ function App() {
   const campaignId = page.startsWith("campaign/") ? page.slice(9).toLowerCase() : "";
   const campaign = snapshot?.campaigns.find(({ datum }) => datum.id === campaignId);
   const creating = page === "create";
-  const title = creating ? "Create a campaign" : campaignId ? `Campaign ${hashPattern.test(campaignId) ? short(campaignId) : ""}` : "Campaigns";
+  const title = creating ? "Create a campaign" : campaignId ? "Campaign overview" : "Campaigns";
   const now = BigInt(snapshot ? chainTime(snapshot.block) : 0);
   useEffect(() => { document.title = `${title} | Unrug`; }, [title]);
   return <>
@@ -380,9 +471,9 @@ function App() {
           : campaignId ? "Review the on-chain terms, open positions and release conditions." : "Fund ideas, not blind promises."}</p>
       </div>
       <div className="wallet">
-        {wallet ? <div className="wallet-connected"><div><strong>{wallet.name}</strong><small><code>{short(wallet.address)}</code></small></div>
-          <button type="button" onClick={() => { setWallet(null); setWalletStatus(""); }}>Disconnect</button>
-          <details><summary>Payment key for approvals</summary><code>{wallet.key}</code></details></div> :
+        {wallet ? <div className="wallet-connected"><div><strong>{wallet.name} connected</strong></div>
+          <button type="button" onClick={() => { rememberWallet(); setWallet(null); setWalletStatus(""); }}>Disconnect</button>
+          <details><summary>Wallet details</summary><code>{wallet.address}</code><p>Approval key: <code>{wallet.key}</code></p></details></div> :
           <form className="wallet-form" onSubmit={(event) => void selectWallet(event)}>
             {wallets.length ? <div className="actions">
               <label htmlFor="wallet">Wallet</label>
