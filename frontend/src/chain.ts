@@ -48,7 +48,7 @@ async function query<T>(path: string): Promise<T> {
   const response = await fetch(`${endpoint}${path}`, { signal: AbortSignal.timeout(20_000) });
   if (!response.ok) {
     const message = response.status === 401 || response.status === 403
-      ? "Blockfrost rejected the Preprod project ID. Set BLOCKFROST_PROJECT_ID in frontend/.env.local and restart."
+      ? "Preprod provider rejected the credentials. Check DEMETER_BLOCKFROST_URL or BLOCKFROST_PROJECT_ID in frontend/.env.local and restart."
       : `Preprod provider request failed (${response.status}). Refresh to retry.`;
     throw new ProviderError(response.status, message);
   }
