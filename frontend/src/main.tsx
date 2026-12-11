@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserWallet } from "@meshsdk/core";
 import {
@@ -8,6 +8,7 @@ import {
 import { activate, approve, create, deposit, importApproval, positionAction, type Draft } from "./actions";
 import { ActionForm, Field, Metrics, Review, TxLink } from "./ui";
 import "./style.css";
+import "./wallet.css";
 
 type Snapshot = Awaited<ReturnType<typeof discover>>;
 type History = Awaited<ReturnType<typeof campaignHistory>>;
@@ -22,6 +23,34 @@ const stateName = (campaign: Campaign, now: bigint) => {
   if (status.kind === "pendingExit") return now < status.deadline ? "Exit window open" : "Ready to activate";
   return now < terms.fundingClose ? "Funding open" : now >= terms.vestingEnd ? "Ready for final payout" : "Funding closed";
 };
+
+function Welcome({ heading }: { heading: Ref<HTMLHeadingElement> }) {
+  return <section className="welcome" aria-labelledby="content">
+    <div className="welcome-copy">
+      <p className="eyebrow">Fundraising on Cardano</p>
+      <h1 ref={heading} id="content" tabIndex={-1}>Fund ideas, not blind promises.</h1>
+      <p>Unrug releases funds to founders over time. If a campaign approves an earlier payout, backers get time to take back the part of their deposit that hasn’t vested yet.</p>
+      <div className="welcome-actions">
+        <a className="button primary" href="#create">Start a campaign</a>
+        <a className="button" href="#browse" onClick={(event) => {
+          event.preventDefault();
+          const directory = document.getElementById("browse");
+          directory?.focus();
+          directory?.scrollIntoView({ block: "start" });
+        }}>Explore campaigns</a>
+      </div>
+      <small>Cardano Preprod · Try it with test ADA</small>
+    </div>
+    <div className="welcome-flow">
+      <h2>How Unrug works</h2>
+      <ol>
+        <li><div><strong>Back a campaign</strong><p>Your deposit is locked under the campaign’s published terms.</p></div></li>
+        <li><div><strong>Funds vest over time</strong><p>The founder can claim only what has vested.</p></div></li>
+        <li><div><strong>Early release opens an exit window</strong><p>Backers can reclaim unvested funds during that window, without the founder’s signature.</p></div></li>
+      </ol>
+    </div>
+  </section>;
+}
 
 function CampaignList({ snapshot, now }: { snapshot: Snapshot | null; now: bigint }) {
   if (!snapshot) return <div className="panel empty"><h2>Campaigns unavailable</h2><p>Use Refresh chain data to try again.</p></div>;
@@ -304,6 +333,11 @@ function App() {
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [walletStatus, setWalletStatus] = useState("");
   const [connecting, setConnecting] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  const walletTrigger = useRef<HTMLButtonElement>(null);
+  const walletPopup = useRef<HTMLDivElement>(null);
+  const nativePopover = "popover" in HTMLElement.prototype;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [tracking, setTracking] = useState(readTracking);
   const [trackError, setTrackError] = useState("");
@@ -313,15 +347,57 @@ function App() {
   const refreshing = useRef(false);
   const checking = useRef(false);
   const attemptedReconnect = useRef(false);
+  const closeWalletPopup = useCallback(() => {
+    walletPopup.current?.hidePopover?.();
+    setWalletOpen(false);
+    walletTrigger.current?.focus();
+  }, []);
+  const positionWalletPopup = useCallback(() => {
+    const trigger = walletTrigger.current;
+    const popup = walletPopup.current;
+    if (!trigger || !popup) return;
+    const bounds = trigger.getBoundingClientRect();
+    popup.style.setProperty("--wallet-top", `${Math.max(0, bounds.bottom)}px`);
+    popup.style.setProperty("--wallet-right", `${document.documentElement.clientWidth - bounds.right}px`);
+  }, []);
+  useEffect(() => {
+    if (!walletOpen) return;
+    positionWalletPopup();
+    window.addEventListener("resize", positionWalletPopup);
+    window.addEventListener("scroll", positionWalletPopup, { passive: true });
+    return () => {
+      window.removeEventListener("resize", positionWalletPopup);
+      window.removeEventListener("scroll", positionWalletPopup);
+    };
+  }, [walletOpen, positionWalletPopup]);
+  useEffect(() => {
+    if (nativePopover || !walletOpen) return;
+    const dismissOutside = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && (walletPopup.current?.contains(target) || walletTrigger.current?.contains(target))) return;
+      setWalletOpen(false);
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeWalletPopup();
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [nativePopover, walletOpen, closeWalletPopup]);
   const connectWallet = useCallback(async (id: string, name: string) => {
     setConnecting(true);
     setWalletStatus("");
     try {
       setWallet(await connect(id, name));
       rememberWallet(id);
+      return true;
     } catch (error) {
       setWallet(null);
       setWalletStatus(message(error));
+      return false;
     } finally {
       setConnecting(false);
     }
@@ -407,7 +483,20 @@ function App() {
     const selected = wallets.find((entry) => entry.id === id);
     if (!selected || connecting) return;
     attemptedReconnect.current = true;
-    await connectWallet(id, selected.name);
+    if (await connectWallet(id, selected.name)) {
+      const popup = walletPopup.current;
+      if (nativePopover ? popup?.matches(":popover-open") : popup && !popup.hidden) closeWalletPopup();
+    }
+  }
+
+  async function copyWalletDetail(value: string, label: string) {
+    setCopyStatus("");
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyStatus(`${label} copied.`);
+    } catch {
+      setCopyStatus(`Couldn’t copy automatically. Select and copy the ${label.toLowerCase()} above.`);
+    }
   }
 
   async function prepare(task: Promise<Draft>) {
@@ -461,31 +550,65 @@ function App() {
       <a className="brand" href="#"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>Unrug</a>
       <nav aria-label="Primary"><a href="#" aria-current={!creating && !campaignId ? "page" : undefined}>Campaigns</a>
         <a href="#create" aria-current={creating ? "page" : undefined}>Create campaign</a></nav>
-      <span className="environment"><span aria-hidden="true" /> Preprod · Test ADA</span>
+      <div className="header-account">
+        <span className="environment"><span aria-hidden="true" /> Preprod · Test ADA</span>
+        <button type="button" className="wallet-trigger" ref={walletTrigger}
+          aria-controls="wallet-popup" aria-expanded={walletOpen}
+          popoverTarget={nativePopover ? "wallet-popup" : undefined}
+          onClick={() => {
+            positionWalletPopup();
+            setCopyStatus("");
+            if (!nativePopover) setWalletOpen(!walletOpen);
+          }}>
+          {wallet && <span className="wallet-connected-dot" aria-hidden="true" />}
+          <span>{wallet?.name ?? (connecting ? "Connecting…" : walletStatus ? "Retry wallet" : "Connect wallet")}</span>
+          {wallet && <code>{short(wallet.address)}</code>}
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
+        <div id="wallet-popup" className="wallet-popup" ref={walletPopup} popover={nativePopover ? "auto" : undefined}
+          hidden={!nativePopover && !walletOpen}
+          onToggle={nativePopover ? (event) => setWalletOpen(event.newState === "open") : undefined}>
+          {wallet ? <>
+            <p className="wallet-popup-title">{wallet.name} connected</p>
+            <p className="wallet-network">Cardano Preprod · Test ADA</p>
+            <dl className="wallet-details">
+              <div><dt>Wallet address</dt><dd><code>{wallet.address}</code></dd></div>
+              <div><dt>Approval key</dt><dd><code>{wallet.key}</code></dd></div>
+            </dl>
+            <div className="wallet-detail-actions">
+              <button type="button" onClick={() => void copyWalletDetail(wallet.address, "Address")}>Copy address</button>
+              <button type="button" onClick={() => void copyWalletDetail(wallet.key, "Approval key")}>Copy approval key</button>
+            </div>
+            <p className="wallet-feedback" role="status">{copyStatus}</p>
+            <button type="button" className="wallet-disconnect" onClick={() => {
+              closeWalletPopup();
+              rememberWallet();
+              setWallet(null);
+              setWalletStatus("");
+            }}>Disconnect</button>
+          </> : <>
+            <p className="wallet-popup-title">Connect wallet</p>
+            <p className="wallet-network">Cardano Preprod · Test ADA</p>
+            <form className="wallet-picker" onSubmit={(event) => void selectWallet(event)}>
+              {wallets.length ? <>
+                <label htmlFor="wallet">Browser wallet</label>
+                <select id="wallet" name="wallet" required disabled={connecting}>{wallets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
+                <button className="primary" disabled={connecting}>{connecting ? "Connecting…" : "Connect wallet"}</button>
+              </> : <><p>No CIP-30 browser wallet detected.</p><button type="button" onClick={() => setWallets(BrowserWallet.getInstalledWallets())}>Detect wallets</button></>}
+            </form>
+            <p className="wallet-feedback error" role="status">{walletStatus}</p>
+          </>}
+        </div>
+      </div>
     </div></header>
     <main className="shell">
-      <div className="page-head"><div>
+      {(creating || campaignId) && <div className="page-head"><div>
         <p className="eyebrow">Cardano funding workspace</p>
         <h1 ref={heading} id="content" tabIndex={-1}>{title}</h1>
         <p className="tagline">{creating ? "Set the funding, vesting and investor exit terms before taking deposits."
-          : campaignId ? "Review the on-chain terms, open positions and release conditions." : "Fund ideas, not blind promises."}</p>
-      </div>
-      <div className="wallet">
-        {wallet ? <div className="wallet-connected"><div><strong>{wallet.name} connected</strong></div>
-          <button type="button" onClick={() => { rememberWallet(); setWallet(null); setWalletStatus(""); }}>Disconnect</button>
-          <details><summary>Wallet details</summary><code>{wallet.address}</code><p>Approval key: <code>{wallet.key}</code></p></details></div> :
-          <form className="wallet-form" onSubmit={(event) => void selectWallet(event)}>
-            {wallets.length ? <div className="actions">
-              <label htmlFor="wallet">Wallet</label>
-              <select id="wallet" name="wallet" required>{wallets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
-              <button className="primary" disabled={connecting}>{connecting ? "Connecting…" : "Connect wallet"}</button>
-            </div> : <><p>No CIP-30 browser wallet detected.</p><button type="button" onClick={() => setWallets(BrowserWallet.getInstalledWallets())}>Detect wallets</button></>}
-          </form>}
-        {walletStatus && <p className="error" role="status">{walletStatus}</p>}
-      </div></div>
-      <div className="chainbar"><div><strong>Preprod ledger</strong>
-        <small>{snapshot ? `Indexed block ${snapshot.block.height.toLocaleString("en-US")} · ${date(snapshot.block.time * 1000)}` : "Blockfrost indexer"}</small></div>
-        <button type="button" onClick={() => void refresh()} disabled={load.busy}>{load.busy ? "Refreshing…" : "Refresh chain data"}</button></div>
+          : "Review the on-chain terms, open positions and release conditions."}</p>
+      </div></div>}
+      {!creating && !campaignId && <Welcome heading={heading} />}
       {load.issue && <p className="notice error" role="status">{load.issue}{snapshot && " Showing previously indexed data."}</p>}
       {tracking && <section className="notice tx-status">
         <h2>Transaction status</h2>
@@ -500,7 +623,7 @@ function App() {
           }}>Clear expired tracking</button>}
         </div>
       </section>}
-      <div className="stack">
+      <div className="stack" id="browse" tabIndex={-1}>
         {creating ? <CreateCampaign key={wallet?.address ?? "none"} {...{ wallet, prepare }} />
           : campaign && snapshot ? <CampaignDetail key={campaignId} {...{ campaign, snapshot, now, wallet, prepare }} />
           : campaignId ? <section className="panel empty"><h2>Campaign not available</h2>
@@ -508,6 +631,9 @@ function App() {
           : !snapshot && load.busy ? <section className="panel empty"><h2>Discovering campaigns</h2><p>Reading the Preprod indexer.</p></section>
           : <CampaignList {...{ snapshot, now }} />}
       </div>
+      <div className="chainbar"><div><strong>Campaign data</strong>
+        <small>{snapshot ? `Last indexed block · ${date(snapshot.block.time * 1000)}` : "Waiting for the Preprod provider"}</small></div>
+        <button type="button" onClick={() => void refresh()} disabled={load.busy}>{load.busy ? "Refreshing…" : "Refresh chain data"}</button></div>
     </main>
     <footer className="shell footer"><strong>Unrug</strong><span>Cardano Preprod · Test ADA only</span>
       {snapshot && <details><summary>Validator deployment identifiers</summary><div>Policy <code>{snapshot.scripts.policyId}</code></div>

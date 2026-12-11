@@ -1,0 +1,85 @@
+.header-account {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.header-account .environment { flex-shrink: 0; }
+
+.header-account .wallet-trigger {
+  gap: .5rem;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  padding: .4rem .75rem;
+  border-color: #aabbb0;
+  border-radius: 2rem;
+  font-size: .875rem;
+  line-height: 1.25;
+}
+
+.wallet-trigger > span:not(.wallet-connected-dot) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wallet-trigger code { color: var(--muted); white-space: nowrap; }
+.wallet-trigger svg { flex: none; inline-size: 1rem; }
+.wallet-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.wallet-connected-dot {
+  flex: none;
+  inline-size: .45rem;
+  block-size: .45rem;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.header-account .wallet-popup {
+  position: fixed;
+  inset: calc(var(--wallet-top, 4rem) + .5rem) max(1rem, var(--wallet-right, 1rem)) auto auto;
+  z-index: 4;
+  inline-size: min(22rem, calc(100% - max(1rem, var(--wallet-right, 1rem)) - 1rem));
+  max-block-size: min(28rem, calc(100dvh - var(--wallet-top, 4rem) - 1rem));
+  margin: 0;
+  padding: 1rem;
+  overflow: auto;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: .9rem;
+  box-shadow: 0 .7rem 2rem #17241e26;
+  overflow-wrap: anywhere;
+}
+
+.header-account .wallet-popup[hidden] { display: none; }
+.wallet-popup-title { font-weight: 750; }
+.wallet-popup .wallet-network { margin-block-start: .1rem; color: var(--muted); font-size: .82rem; }
+
+.wallet-details, .wallet-picker {
+  display: grid;
+  gap: .6rem;
+  margin-block: .85rem;
+}
+
+.wallet-details dt, .wallet-picker label { font-size: .8rem; font-weight: 700; }
+.wallet-details dd { margin: 0; color: var(--muted); user-select: text; }
+.wallet-detail-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.wallet-popup button { min-block-size: 2.75rem; font-size: .875rem; }
+.wallet-popup .wallet-disconnect { margin-block-start: .65rem; color: #8d282d; }
+.wallet-popup .wallet-feedback { font-size: .85rem; }
+.wallet-feedback:not(:empty) { margin-block-start: .5rem; }
+
+@media (hover: hover) {
+  .wallet-trigger:hover:not(:active), .wallet-detail-actions button:hover:not(:active) { background: #edf4ee; }
+}
+
+@media (max-width: 49rem) {
+  .header-account .environment { display: none; }
+}
+
+@media (max-width: 34rem) {
+  .wallet-trigger code { display: none; }
+  .header-account { max-inline-size: min(100%, 11rem); }
+}

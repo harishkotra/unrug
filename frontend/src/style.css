@@ -63,6 +63,41 @@ nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
 nav a { text-decoration: none; color: var(--muted); padding-block: .75rem; }
 nav a[aria-current] { color: var(--ink); font-weight: 700; text-decoration: underline .13rem; }
 .environment { display: inline-flex; align-items: center; gap: .5rem; padding: .32rem .63rem; border: 1px solid #c8d7cc; border-radius: 2rem; font-size: .8rem; font-weight: 700; }
+.welcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.5rem, 5vw, 4rem);
+  padding: clamp(1.4rem, 5vw, 3.6rem);
+  margin-block: 1rem 2.5rem;
+  background: #e8efe7;
+  border: 1px solid #d7e2d6;
+  border-radius: 1.5rem;
+}
+.welcome-copy { display: grid; justify-items: start; gap: 1rem; }
+.welcome-copy h1 { max-inline-size: 13ch; font-size: clamp(2.35rem, 5vw, 4.5rem); }
+.welcome-copy > p:not(.eyebrow) { max-inline-size: 44ch; color: var(--muted); font-size: 1.08rem; }
+.welcome-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+.welcome-flow { background: var(--paper); border-radius: 1rem; padding: clamp(1.2rem, 3vw, 2rem); }
+.welcome-flow ol { list-style: none; counter-reset: flow; padding: 0; margin: 1.2rem 0 0; display: grid; gap: 1rem; }
+.welcome-flow li { display: flex; align-items: start; gap: .8rem; counter-increment: flow; }
+.welcome-flow li::before {
+  content: counter(flow);
+  display: grid;
+  place-items: center;
+  flex: 0 0 1.7rem;
+  block-size: 1.7rem;
+  border-radius: 50%;
+  background: #e8efe7;
+  color: var(--green);
+  font-size: .85rem;
+  font-weight: 700;
+}
+.welcome-flow p { color: var(--muted); margin-block-start: .2rem; }
+#browse { scroll-margin-block-start: 1rem; }
+@media (max-width: 48rem) {
+  .welcome { grid-template-columns: 1fr; }
+}
 .environment span { inline-size: .45rem; block-size: .45rem; border-radius: 50%; background: #2c7150; }
 .skip { position: fixed; inset: .5rem auto auto .5rem; padding: .75rem; background: white; z-index: 2; }
 .skip:not(:focus) { clip-path: inset(50%); }
