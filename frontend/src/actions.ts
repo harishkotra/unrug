@@ -1,7 +1,7 @@
 import { deserializeDatum, resolveDataHash, type BuiltTx, type UTxO } from "@meshsdk/core";
 import { encodeUnrugDatum, type CampaignTerms } from "unrug-off-chain";
 import {
-  amount, builder, checkWallet, contractFor, current, newIdentity, paymentKey, payout, ref,
+  ada, amount, builder, checkWallet, contractFor, current, entitlement, newIdentity, paymentKey, payout, ref,
   seedFor, tip, validity, type Campaign, type Position, type Wallet,
 } from "./chain";
 
@@ -11,6 +11,7 @@ export type Draft = {
   campaignId: string;
   positionId?: string;
   approval?: "coordinate" | "witness";
+  summary: string;
 };
 type PositionAction = "claim" | "exit" | "settle";
 const value = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
@@ -46,7 +47,8 @@ export async function create(wallet: Wallet, data: FormData): Promise<Draft> {
   await checkWallet(wallet);
   const [seed, block] = await Promise.all([seedFor(wallet), tip()]);
   const tx = await contractFor(wallet.api).createCampaign({ seed, terms, lovelace, validity: validity(block, { before: terms.fundingClose }) });
-  return { title: "Create campaign", tx, campaignId: newIdentity(seed) };
+  return { title: "Create campaign", tx, campaignId: newIdentity(seed),
+    summary: `Open this campaign for deposits. ${ada(lovelace)} stays locked in the campaign setup and is separate from backer funds.` };
 }
 
 async function fresh(wallet: Wallet, campaign: Campaign) {
@@ -63,7 +65,8 @@ export async function deposit(wallet: Wallet, campaign: Campaign, data: FormData
     campaign: state, seed, investor: wallet.key, principal, reserve,
     validity: validity(block, { before: campaign.datum.terms.fundingClose }),
   });
-  return { title: "Fund position", tx, campaignId: campaign.datum.id };
+  return { title: "Fund position", tx, campaignId: campaign.datum.id,
+    summary: `You deposit ${ada(principal)} and lock a separate ${ada(reserve)} refundable reserve. The reserve is returned when this deposit closes.` };
 }
 
 export async function positionAction(
@@ -82,11 +85,17 @@ export async function positionAction(
     campaign: state, position: live, founderAddress: payout(terms.founder),
     investorAddress: payout(position.datum.investor), validity: validity(block, interval),
   };
-  const tx = action === "claim" ? await contract.claimVested({ ...args, amount: amount(value(data, "claim")) })
+  const claim = action === "claim" ? amount(value(data, "claim")) : 0n;
+  const tx = action === "claim" ? await contract.claimVested({ ...args, amount: claim })
     : action === "exit" ? await contract.exitPosition(args) : await contract.settlePosition(args);
+  const { datum } = position;
+  const exit = status.kind === "pendingExit" ? entitlement(campaign.datum, datum, status.snapshot) : null;
+  const summary = action === "claim" ? `The founder claims ${ada(claim)} in vested funds. The rest stays locked.`
+    : action === "exit" && exit ? `You get back ${ada(exit.unvested)} in unvested funds plus your ${ada(datum.reserve)} reserve. The founder is owed ${ada(exit.unpaid)} in unpaid vested funds.`
+    : `The founder receives ${ada(datum.principal - datum.claimed)} in remaining funds and the backer gets their ${ada(datum.reserve)} reserve back.`;
   return {
     title: { claim: "Claim vested principal", exit: "Exit position", settle: "Settle position" }[action],
-    tx, campaignId: campaign.datum.id, positionId: position.datum.id,
+    tx, campaignId: campaign.datum.id, positionId: position.datum.id, summary,
   };
 }
 
@@ -95,7 +104,8 @@ export async function activate(wallet: Wallet, campaign: Campaign): Promise<Draf
   if (status.kind !== "pendingExit") throw new Error("This campaign has no pending acceleration.");
   const { contract, state, block } = await fresh(wallet, campaign);
   const tx = await contract.activateAcceleration({ campaign: state, validity: validity(block, { after: status.deadline }) });
-  return { title: "Activate acceleration", tx, campaignId: id };
+  return { title: "Activate acceleration", tx, campaignId: id,
+    summary: "The exit window has closed. Activation makes final payouts available; it doesn’t pay out any deposit by itself." };
 }
 
 export async function approve(wallet: Wallet, campaign: Campaign, data: FormData): Promise<Draft> {
@@ -106,7 +116,12 @@ export async function approve(wallet: Wallet, campaign: Campaign, data: FormData
   const tx = await contract.approveAcceleration({ campaign: state, voters, validity: validity(block, {
     after: fundingClose, before: vestingEnd, seconds: 113,
   }) });
-  return { title: "Coordinate acceleration approval", tx, campaignId: campaign.datum.id, approval: "coordinate" };
+  return { title: "Coordinate acceleration approval", tx, campaignId: campaign.datum.id, approval: "coordinate",
+    summary: approvalSummary(campaign) };
+}
+
+function approvalSummary(campaign: Campaign) {
+  return `Approval freezes vesting and opens a ${campaign.datum.terms.exitDuration / 1000n}-second window for backers to reclaim unvested funds. No funds are paid out by this approval.`;
 }
 
 function sameRef(input: BuiltTx["inputs"][number], state: UTxO) {
@@ -147,5 +162,5 @@ export async function importApproval(wallet: Wallet, campaign: Campaign, data: F
     resolveDataHash(encodeUnrugDatum(next.datum)) !== resolveDataHash(encodeUnrugDatum(expected))) {
     throw new Error("The proposed config changes the original campaign terms or reserve.");
   }
-  return { title: "Review voter approval", tx, campaignId: id, approval: "witness" };
+  return { title: "Review voter approval", tx, campaignId: id, approval: "witness", summary: approvalSummary(campaign) };
 }

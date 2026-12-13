@@ -147,8 +147,9 @@ export function Review({ draft, wallet, close, sign, submit, pendingHash }: {
   return <dialog ref={modal} aria-labelledby={`${id}-title`} onCancel={(event) => { event.preventDefault(); if (!busy) close(); }}>
     <div className="dialog-head">
       <div><p className="eyebrow">Review · Test network</p><h2 id={`${id}-title`}>{title}</h2></div>
-      <button type="button" disabled={Boolean(busy)} onClick={close}>Close review</button>
+      <button type="button" autoFocus disabled={Boolean(busy)} onClick={close}>Close review</button>
     </div>
+    <p><strong>{draft.summary}</strong></p>
     <p className="muted">{approval === "witness"
       ? "Check what you’re approving. Your signature goes back to the coordinator; this screen won’t submit anything."
       : canSignAndSubmit

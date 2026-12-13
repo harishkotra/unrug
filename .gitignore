@@ -9,15 +9,17 @@ dist/
 /devnet/.yaci-devnet.log
 /devnet/logs/
 /devnet/yaci-cli.history
+/yaci-cli.history
 
 # Dependencies
 node_modules/
 
 # Environment
-.env.local
-# The off-chain secrets file (MNEMONIC). The root .env is the shared
-# connection seam and is committed.
-off-chain/.env
+.env
+.env.*
+!.env.example
+# The tracked root file is the scaffold's shared devnet endpoint configuration.
+!/.env
 
 # IDE
 .idea/
@@ -35,4 +37,11 @@ Thumbs.db
 /spec/unrug.md
 /spec/vesting-spike.md
 /frontend/README.md
-/logs/yaci-cli.log
+/logs/
+*.log
+*.tsbuildinfo
+.vite/
+coverage/
+playwright-report/
+test-results/
+/docs/drafts/
