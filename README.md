@@ -138,3 +138,15 @@ Ideas worth trying:
 The first commit was generated with [cardano-init 0.6.1](https://github.com/input-output-hk/cardano-init) and retains the original gift-card scaffold and checks. Unrug’s campaign state machine, position accounting, transaction builders, integration harness and frontend are project additions. Inspiration includes [MolochDAO Ragequit](https://molochdao.com/), timelocks, and linear vesting. Additional tooling includes the [Cardano Developer Portal](https://developers.cardano.org/), [MeshJS](https://meshjs.dev/) and [Yaci DevKit](https://devkit.yaci.xyz/).
 
 This prototype is for Cardano Preprod and test ADA. The exit right applies only during the approved window and only to unvested principal. Unrug does not guarantee founder delivery, investment returns or recovery of vested funds. It is not independently audited.
+
+## License
+
+MITNC-1.1: MIT-style terms plus a No Capture clause.
+
+Use, copy, modify, merge, publish, distribute and sell this freely, commercial use included.
+
+It is not OSI open source. A lab that trains on public knowledge and then restricts public
+research, or VIP-gates frontier models to a hand-picked few, is excluded from the license
+until that conduct has been cured publicly for 30 consecutive days.
+
+See [LICENSE](LICENSE) for the full text.
